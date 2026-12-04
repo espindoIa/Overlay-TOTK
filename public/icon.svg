@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="45%" r="65%">
+      <stop offset="0%" stop-color="#14262e" />
+      <stop offset="100%" stop-color="#0b1114" />
+    </radialGradient>
+    <linearGradient id="teal" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#5eead4" />
+      <stop offset="100%" stop-color="#0d9488" />
+    </linearGradient>
+    <linearGradient id="gold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fde68a" />
+      <stop offset="100%" stop-color="#d4af37" />
+    </linearGradient>
+  </defs>
+  <!-- Full-bleed background -->
+  <rect width="512" height="512" fill="url(#bg)" />
+  <!-- Subtle concentric Sheikah/Zonai compass rings inside safe zone -->
+  <circle cx="256" cy="256" r="176" fill="none" stroke="#1e3a46" stroke-width="6" />
+  <circle cx="256" cy="256" r="144" fill="none" stroke="url(#teal)" stroke-width="5" stroke-dasharray="18 12" opacity="0.7" />
+  <!-- Stylized Purah Pad eye / diamond emblem centered within 80% safe zone -->
+  <path d="M 124 256 Q 256 144 388 256 Q 256 368 124 256 Z" fill="#0d1b21" stroke="url(#teal)" stroke-width="14" stroke-linejoin="round" />
+  <!-- Inner iris -->
+  <circle cx="256" cy="256" r="54" fill="none" stroke="url(#gold)" stroke-width="12" />
+  <circle cx="256" cy="256" r="22" fill="url(#teal)" />
+  <!-- Top three Sheikah crest rays -->
+  <line x1="256" y1="112" x2="256" y2="152" stroke="url(#gold)" stroke-width="12" stroke-linecap="round" />
+  <line x1="186" y1="134" x2="206" y2="168" stroke="url(#teal)" stroke-width="10" stroke-linecap="round" />
+  <line x1="326" y1="134" x2="306" y2="168" stroke="url(#teal)" stroke-width="10" stroke-linecap="round" />
+  <!-- Bottom teardrop -->
+  <path d="M 256 350 L 274 382 A 18 18 0 1 1 238 382 Z" fill="url(#gold)" />
+</svg>

@@ -1,0 +1,6 @@
+{
+  "name": "Purah Pad — Companheiro & Overlay de Tears of the Kingdom",
+  "description": "Overlay interativo e enciclopédia offline completa para The Legend of Zelda: Tears of the Kingdom no Windows 11, com mapa cartográfico de 3 camadas, calculadoras de culinária e Fusão, armaduras, combate, construções Zonai e proteção contra spoilers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
