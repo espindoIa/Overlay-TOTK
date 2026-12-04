@@ -1,15 +1,17 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { MapPin, Plus, Swords } from 'lucide-react';
 import { FUSION_MATERIAL_ICONS, MODULE_HERO_ART, WEAPON_ART } from '../data/totkVisuals';
 import { FUSION_MATERIALS, WEAPONS_CATALOG } from '../data/weaponsAndFusion';
-import { Coordinates3D, MapLayer, WeaponType } from '../types/totk';
+import { WeaponType } from '../types/totk';
 import { calculateFusion, formatCoords, FusionContext } from '../utils/totkEngine';
+import { equipmentSites } from '../data/equipmentMap';
+import { EquipmentLocations, type JumpToMap } from './EquipmentLocations';
 import { SafeImage } from './SafeImage';
 import { TotkModuleBanner } from './TotkIcons';
 
 interface WeaponsAndFusionViewProps {
   focusedId?: string | null;
-  onJumpToMap: (coords: Coordinates3D, layer: MapLayer, label: string) => void;
+  onJumpToMap: JumpToMap;
 }
 
 export const WeaponsAndFusionView: React.FC<WeaponsAndFusionViewProps> = ({
@@ -31,7 +33,7 @@ export const WeaponsAndFusionView: React.FC<WeaponsAndFusionViewProps> = ({
     isFlurryRush: false,
     isSneakstrike: false,
     hasBoneProficiency: false,
-    attackUpLevel: 3,
+    attackUpLevel: 0,
   });
 
   const selectedWeapon = useMemo(
@@ -39,6 +41,14 @@ export const WeaponsAndFusionView: React.FC<WeaponsAndFusionViewProps> = ({
     [weaponId]
   );
 
+  useEffect(() => {
+    if (focusedId && WEAPONS_CATALOG.some(item => item.id === focusedId)) {
+      setWeaponId(focusedId);
+      setSubTab('fusion');
+    }
+  }, [focusedId]);
+
+  const selectedSites = equipmentSites(selectedWeapon.nameEn, 'weapon');
   const selectedMaterial = useMemo(
     () => FUSION_MATERIALS.find((m) => m.id === materialId) ?? null,
     [materialId]
@@ -60,8 +70,8 @@ export const WeaponsAndFusionView: React.FC<WeaponsAndFusionViewProps> = ({
     <div className="h-full flex flex-col bg-[#0b1114] overflow-hidden">
       {/* Official TotK Artwork Banner */}
       <TotkModuleBanner
-        title="Armas, Arcos, Escudos & Laboratório de Fusão"
-        subtitle="Simule traços reais de armas (Fusão Forte 2×, Guerreiro das Águas, Ponto de Ruptura 4×, Proficiência Óssea 1.8×) e localize fontes intactas."
+        title="Armas e Fusão"
+        subtitle="Encontre equipamentos e simule o dano das combinações."
         artSrc={MODULE_HERO_ART.weapons}
         artPosition="center 35%"
         icon={<Swords className="w-5 h-5 text-[#2dd4bf]" />}
@@ -320,21 +330,17 @@ export const WeaponsAndFusionView: React.FC<WeaponsAndFusionViewProps> = ({
                   </p>
                 )}
 
+                <EquipmentLocations sites={selectedSites} onJumpToMap={onJumpToMap} />
+                {selectedWeapon.condition === 'pristine' && selectedSites.length > 0 && (
+                  <p className="text-xs text-[#a1bac3]">O atlas identifica o equipamento. Confira sua condição ao recolhê-lo.</p>
+                )}
                 <div className="flex flex-wrap gap-2 pt-2">
-                  {selectedWeapon.locations[0] && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onJumpToMap(
-                          selectedWeapon.locations[0].coords,
-                          selectedWeapon.locations[0].layer,
-                          selectedWeapon.namePt
-                        )
-                      }
-                      className="flex-1 py-2 px-3 rounded bg-[#162d36] text-[#2dd4bf] text-xs font-medium hover:bg-[#1e3d48] flex items-center justify-center gap-1.5 whitespace-nowrap"
-                    >
-                      <MapPin className="w-3.5 h-3.5" />
-                      Onde achar arma
+                  {selectedWeapon.locations[0] && selectedSites.length === 0 && (
+                    <button type="button" onClick={() => {
+                      const location = selectedWeapon.locations[0];
+                      onJumpToMap(location.coords, location.layer, selectedWeapon.namePt);
+                    }} className="rounded bg-[#162d36] px-3 py-2 text-xs text-[#8ee6d1]">
+                      Ver referência do guia
                     </button>
                   )}
                   {selectedMaterial && (
@@ -463,7 +469,10 @@ export const WeaponsAndFusionView: React.FC<WeaponsAndFusionViewProps> = ({
                         <button
                           type="button"
                           onClick={() =>
-                            onJumpToMap(w.locations[0].coords, w.locations[0].layer, w.namePt)
+                            (() => {
+                              const match = equipmentSites(w.nameEn, 'weapon')[0];
+                              onJumpToMap(match?.coords ?? w.locations[0].coords, match?.layer ?? w.locations[0].layer, w.namePt, match?.id);
+                            })()
                           }
                           className="text-[#f3d16c] hover:underline"
                         >

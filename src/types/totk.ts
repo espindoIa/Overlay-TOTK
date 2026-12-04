@@ -14,6 +14,7 @@ export type PoiCategory =
   | 'boss'
   | 'armor'
   | 'weapon'
+  | 'chest'
   | 'dispenser'
   | 'resource'
   | 'collectible'
@@ -95,6 +96,10 @@ export interface MapPoi {
   verified: boolean;
   gameVersion: string;
   sourceRef: string;
+  sourceUrl?: string;
+  itemName?: string;
+  acquisition?: 'chest' | 'spawn' | 'spectral' | 'reference';
+  altitudeKnown?: boolean;
 }
 
 export interface ArmorUpgradeCost {

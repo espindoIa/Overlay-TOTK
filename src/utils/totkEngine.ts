@@ -15,6 +15,7 @@ import {
   PlayerProfile,
   PoiCategory,
   SpoilerSettings,
+  SpoilerTopic,
   WeaponItem,
 } from '../types/totk';
 
@@ -43,9 +44,41 @@ export function distance2D(a: { x: number; y: number }, b: { x: number; y: numbe
   return Math.round(Math.hypot(a.x - b.x, a.y - b.y));
 }
 
-export function formatCoords(c: Coordinates3D): string {
+export function formatCoords(c: Coordinates3D, altitudeKnown = true): string {
   const fmt = (n: number) => (n < 0 ? `-${String(Math.abs(n)).padStart(4, '0')}` : String(n).padStart(4, '0'));
-  return `${fmt(c.x)}, ${fmt(c.y)}, ${fmt(c.z)}`;
+  return [fmt(c.x), fmt(c.y), ...(altitudeKnown ? [fmt(c.z)] : [])].join(', ');
+}
+
+export function formatPoiCoords(poi: MapPoi): string {
+  return formatCoords(poi.coords, poi.altitudeKnown);
+}
+
+export function matchesLocationQuery(poi: MapPoi, normalizedQuery: string): boolean {
+  const haystack = normalizeText([
+    poi.namePt, poi.nameEn, poi.region, poi.subcategory, poi.itemName,
+    ...(poi.rewards ?? []), poi.hintGuided, formatPoiCoords(poi),
+    poi.coords.x, poi.coords.y, ...(poi.altitudeKnown === false ? [] : [poi.coords.z]),
+  ].join(' '));
+  return normalizedQuery.split(/[\s,]+/).filter(Boolean).every(term => haystack.includes(term));
+}
+
+export function isLocationMasked(level: number, topic: SpoilerTopic | undefined, id: string, settings: SpoilerSettings): boolean {
+  return !settings.revealedIds.includes(id) && (
+    level > settings.level || Boolean(topic && settings.maskedTopics[topic])
+  );
+}
+
+export function guideMapReference(coords: Coordinates3D, layer: MapLayer, label: string): MapPoi {
+  return {
+    id: `reference-${layer}-${coords.x}-${coords.y}-${coords.z}-${normalizeText(label)}`,
+    coords, layer, namePt: label, nameEn: 'Ponto de referência do guia',
+    category: 'secret', region: 'Referência', difficulty: 'low', spoilerLevel: 1,
+    hintSubtle: 'Compare este ponto com as instruções do guia.',
+    hintGuided: 'A coordenada corresponde ao ponto indicado no guia, como uma loja ou entrada.',
+    fullSolution: 'Use a indicação da ficha para localizar o lugar no jogo.',
+    accessNotes: '', nearestTeleport: '', verified: false, gameVersion: '',
+    sourceRef: 'Guia PT-BR', acquisition: 'reference',
+  };
 }
 
 // ======================== 2. REAL TOTK COOKING & ELIXIR ENGINE ========================
@@ -477,6 +510,7 @@ export interface UniversalSearchResult {
   coords?: Coordinates3D;
   layer?: MapLayer;
   spoilerMasked?: boolean;
+  altitudeKnown?: boolean;
   score: number;
 }
 
@@ -521,12 +555,7 @@ export function searchKnowledgeBase(
     return score;
   };
 
-  const isMasked = (level: number, topic?: string, id?: string) => {
-    if (id && spoilerSettings.revealedIds.includes(id)) return false;
-    if (level > spoilerSettings.level) return true;
-    if (topic && spoilerSettings.maskedTopics[topic as keyof typeof spoilerSettings.maskedTopics]) return true;
-    return false;
-  };
+  const isMasked = (level: number, topic: SpoilerTopic | undefined, id: string) => isLocationMasked(level, topic, id, spoilerSettings);
 
   for (const armor of ARMOR_SETS) {
     const s = scoreMatch(`${armor.namePt} ${armor.nameEn} ${armor.effect} ${armor.setBonus} ${armor.recommendedFor.join(' ')}`);
@@ -640,7 +669,7 @@ export function searchKnowledgeBase(
   }
 
   for (const poi of ALL_MAP_POIS) {
-    const s = scoreMatch(`${poi.namePt} ${poi.nameEn} ${poi.region} ${poi.subcategory ?? ''} ${poi.rewards?.join(' ') ?? ''}`);
+    const s = matchesLocationQuery(poi, q) ? 105 : poi.acquisition ? 0 : scoreMatch(`${poi.namePt} ${poi.nameEn} ${poi.region} ${poi.subcategory ?? ''}`);
     if (s >= 35) {
       results.push({
         id: `res-${poi.id}`,
@@ -649,6 +678,7 @@ export function searchKnowledgeBase(
         module: 'map',
         targetId: poi.id,
         coords: poi.coords,
+        altitudeKnown: poi.altitudeKnown,
         layer: poi.layer,
         spoilerMasked: isMasked(poi.spoilerLevel, poi.spoilerTopic, poi.id),
         score: s,
@@ -656,7 +686,7 @@ export function searchKnowledgeBase(
     }
   }
 
-  return results.sort((a, b) => b.score - a.score).slice(0, 24);
+  return results.sort((a, b) => Number(Boolean(a.spoilerMasked)) - Number(Boolean(b.spoilerMasked)) || b.score - a.score).slice(0, 24);
 }
 
 // ======================== 6. CONTEXTUAL PROGRESSION ASSISTANT ========================

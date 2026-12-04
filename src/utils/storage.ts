@@ -42,131 +42,121 @@ export function createDefaultProfile(name = 'Aventura Principal'): PlayerProfile
     id: `prof-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     name,
     updatedAt: new Date().toISOString(),
-    hearts: 6,
-    staminaWheels: 1.4,
-    batteryCells: 2,
-    rupees: 640,
-    korokCount: 28,
-    bubbulGemsCount: 9,
-    addisonSignsCount: 6,
-    compendiumCount: 42,
-    currentRegion: 'Hyrule Central',
-    currentLayer: 'surface',
-    playerCoords: { x: -254, y: 120, z: 19 },
-    progressionStyle: 'balanced',
-    sessionMinutes: 60,
-    unlockedSages: {
-      tulin: false,
-      yunobo: false,
-      sidon: false,
-      riju: false,
-      mineru: false,
-    },
-    purahPadUpgrades: {
-      camera: true,
-      autobuild: false,
-      sensorPlus: false,
-      herosPath: false,
-      travelMedallionCount: 0,
-    },
-    completedPoiIds: ['tower-lookout-landing', 'shrine-004'],
-    shrineStatuses: {
-      'shrine-004': { discovered: true, activated: true, completed: true, chestLooted: true },
-    },
-    completedQuestSteps: {
-      'p1-s1': true,
-      'p1-s2': true,
-    },
-    ownedArmorPieces: {
-      'hylian-hood': 1,
-      'hylian-tunic': 1,
-      'hylian-trousers': 0,
-    },
-    inventory: {
-      'ing-apple': 24,
-      'ing-golden-apple': 3,
-      'ing-mighty-bananas': 12,
-      'ing-spicy-pepper': 9,
-      'ing-sundelion': 14,
-      'ing-hearty-truffle': 4,
-      'ing-fireproof-lizard': 5,
-      'ing-bokoblin-guts': 6,
-      'ing-raw-gourmet-meat': 5,
-      'mat-amber': 18,
-      'mat-bokoblin-horn': 15,
-      'mat-zonaite': 42,
-      'dev-fan': 12,
-      'dev-steering-stick': 6,
-      'dev-rocket': 8,
-      'dev-big-wheel': 6,
-      'dev-balloon': 5,
-      'dev-homing-cart': 3,
-      'dev-construct-head': 3,
-      'dev-beam-emitter': 4,
-    },
-    wantedMaterials: {
-      'mat-amber': 50,
-      'ing-sundelion': 30,
-      'mat-large-zonaite': 20,
-    },
-    favorites: ['armor-snowquill', 'rec-mighty-lv3-bananas', 'bp-hoverbike', 'weapon-hylian-shield'],
-    notes: {
-      'weapon-hylian-shield': 'Pegar nas docas do Castelo antes de ir para Eldin.',
-    },
-    activeRoute: [
-      { id: 'wp-1', poiId: 'tower-lookout-landing', namePt: 'Torre de Lookout Landing', layer: 'surface', coords: { x: -293, y: 137, z: 25 } },
-      { id: 'wp-2', poiId: 'tower-lindors-brow', namePt: 'Torre de Lindor’s Brow', layer: 'surface', coords: { x: -1901, y: 1243, z: 297 } },
-      { id: 'wp-3', poiId: 'settlement-rito-village', namePt: 'Vila dos Arás (Rito Village)', layer: 'surface', coords: { x: -3640, y: 1810, z: 170 } },
-    ],
+    hearts: 3, staminaWheels: 1, batteryCells: 1, rupees: 0,
+    korokCount: 0, bubbulGemsCount: 0, addisonSignsCount: 0, compendiumCount: 0,
+    currentRegion: 'Hyrule Central', currentLayer: 'sky',
+    playerCoords: { x: 0, y: -1300, z: 0 },
+    progressionStyle: 'balanced', sessionMinutes: 60,
+    unlockedSages: { tulin: false, yunobo: false, sidon: false, riju: false, mineru: false },
+    purahPadUpgrades: { camera: false, autobuild: false, sensorPlus: false, herosPath: false, travelMedallionCount: 0 },
+    completedPoiIds: [], shrineStatuses: {}, completedQuestSteps: {},
+    ownedArmorPieces: {}, inventory: {}, wantedMaterials: {}, favorites: [], notes: {}, activeRoute: [],
     recentHistory: [],
   };
 }
 
-export function loadPersistedState(): {
+type SavedState = {
   profiles: PlayerProfile[];
   activeProfileId: string;
   spoilers: SpoilerSettings;
   overlay: OverlaySettings;
-} {
-  try {
-    if (typeof window === 'undefined' || !window.localStorage) {
-      const def = createDefaultProfile();
-      return {
-        profiles: [def],
-        activeProfileId: def.id,
-        spoilers: DEFAULT_SPOILER_SETTINGS,
-        overlay: DEFAULT_OVERLAY_SETTINGS,
-      };
+};
+
+const record = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === 'object' && !Array.isArray(value);
+const layer = (value: unknown) => value === 'surface' || value === 'sky' || value === 'depths';
+const coords = (value: unknown) => record(value) && ['x', 'y', 'z'].every(key =>
+  typeof value[key] === 'number' && Number.isFinite(value[key])
+);
+const strings = (value: unknown) => Array.isArray(value) ? value.filter(v => typeof v === 'string') : [];
+function validEntries<T>(value: unknown, guard: (element: unknown) => element is T): Record<string, T> {
+  return record(value) ? Object.fromEntries(Object.entries(value).filter((entry): entry is [string, T] => guard(entry[1]))) : {};
+}
+
+export function normalizeSavedState(input: unknown): SavedState | null {
+  if (!record(input) || !Array.isArray(input.profiles)) return null;
+  const seen = new Set<string>();
+  const profiles: PlayerProfile[] = [];
+  for (const item of input.profiles) {
+    if (!record(item) || typeof item.id !== 'string' || !item.id || seen.has(item.id)) continue;
+    seen.add(item.id);
+    const base = createDefaultProfile(typeof item.name === 'string' && item.name.trim() ? item.name.trim() : undefined);
+    const profile = { ...base, id: item.id } as PlayerProfile;
+    for (const key of ['hearts', 'staminaWheels', 'batteryCells', 'rupees', 'korokCount', 'bubbulGemsCount', 'addisonSignsCount', 'compendiumCount'] as const) {
+      const value = item[key];
+      if (typeof value === 'number' && Number.isFinite(value)) profile[key] = Math.max(0, value);
     }
-
-    const rawProfiles = localStorage.getItem(STORAGE_KEYS.profiles);
-    const profiles: PlayerProfile[] = rawProfiles ? JSON.parse(rawProfiles) : [createDefaultProfile()];
-    const validProfiles = Array.isArray(profiles) && profiles.length > 0 ? profiles : [createDefaultProfile()];
-    const savedActive = localStorage.getItem(STORAGE_KEYS.activeProfileId);
-    const activeProfileId = validProfiles.some((p) => p.id === savedActive)
-      ? (savedActive as string)
-      : validProfiles[0].id;
-
-    const rawSpoilers = localStorage.getItem(STORAGE_KEYS.spoilers);
-    const spoilers: SpoilerSettings = rawSpoilers
-      ? { ...DEFAULT_SPOILER_SETTINGS, ...JSON.parse(rawSpoilers) }
-      : DEFAULT_SPOILER_SETTINGS;
-
-    const rawOverlay = localStorage.getItem(STORAGE_KEYS.overlay);
-    const overlay: OverlaySettings = rawOverlay
-      ? { ...DEFAULT_OVERLAY_SETTINGS, ...JSON.parse(rawOverlay) }
-      : DEFAULT_OVERLAY_SETTINGS;
-
-    return { profiles: validProfiles, activeProfileId, spoilers, overlay };
-  } catch {
-    const def = createDefaultProfile();
-    return {
-      profiles: [def],
-      activeProfileId: def.id,
-      spoilers: DEFAULT_SPOILER_SETTINGS,
-      overlay: DEFAULT_OVERLAY_SETTINGS,
-    };
+    if (typeof item.currentRegion === 'string') profile.currentRegion = item.currentRegion;
+    if (layer(item.currentLayer)) profile.currentLayer = item.currentLayer as PlayerProfile['currentLayer'];
+    if (coords(item.playerCoords)) profile.playerCoords = item.playerCoords as PlayerProfile['playerCoords'];
+    if (typeof item.updatedAt === 'string') profile.updatedAt = item.updatedAt;
+    if (typeof item.progressionStyle === 'string') profile.progressionStyle = item.progressionStyle as PlayerProfile['progressionStyle'];
+    if (item.sessionMinutes === 15 || item.sessionMinutes === 30 || item.sessionMinutes === 60 || item.sessionMinutes === 120) profile.sessionMinutes = item.sessionMinutes;
+    profile.completedPoiIds = strings(item.completedPoiIds);
+    profile.favorites = strings(item.favorites);
+    profile.unlockedSages = { ...base.unlockedSages, ...validEntries(item.unlockedSages, v => typeof v === 'boolean') };
+    profile.purahPadUpgrades = { ...base.purahPadUpgrades, ...validEntries(item.purahPadUpgrades, (v): v is boolean | number => typeof v === 'boolean' || typeof v === 'number') };
+    profile.inventory = validEntries(item.inventory, (v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0);
+    profile.ownedArmorPieces = validEntries(item.ownedArmorPieces, (v): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 4);
+    profile.wantedMaterials = validEntries(item.wantedMaterials, (v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0);
+    profile.notes = validEntries(item.notes, v => typeof v === 'string');
+    profile.completedQuestSteps = validEntries(item.completedQuestSteps, v => typeof v === 'boolean');
+    profile.shrineStatuses = validEntries(item.shrineStatuses, (v): v is PlayerProfile['shrineStatuses'][string] => record(v) && ['discovered', 'activated', 'completed', 'chestLooted'].every(key => typeof v[key] === 'boolean'));
+    profile.activeRoute = Array.isArray(item.activeRoute) ? item.activeRoute.filter(w => record(w) &&
+      typeof w.id === 'string' && typeof w.poiId === 'string' && typeof w.namePt === 'string' && layer(w.layer) && coords(w.coords)) : [];
+    profile.recentHistory = Array.isArray(item.recentHistory) ? item.recentHistory.filter(h => record(h) &&
+      typeof h.label === 'string' && typeof h.module === 'string' && typeof h.timestamp === 'string') : [];
+    profiles.push(profile);
   }
+  if (!profiles.length) return null;
+
+  const spoilerInput = record(input.spoilers) ? input.spoilers : {};
+  const overlayInput = record(input.overlay) ? input.overlay : {};
+  const spoilers: SpoilerSettings = {
+    level: spoilerInput.level === 1 || spoilerInput.level === 2 || spoilerInput.level === 3 ? spoilerInput.level : DEFAULT_SPOILER_SETTINGS.level,
+    naturalExplorationMode: typeof spoilerInput.naturalExplorationMode === 'boolean' ? spoilerInput.naturalExplorationMode : false,
+    maskedTopics: { ...DEFAULT_SPOILER_SETTINGS.maskedTopics, ...validEntries(spoilerInput.maskedTopics, v => typeof v === 'boolean') },
+    revealedIds: strings(spoilerInput.revealedIds),
+  };
+  const overlay: OverlaySettings = {
+    ...DEFAULT_OVERLAY_SETTINGS,
+    viewMode: ['expanded', 'compact', 'map', 'minimap', 'second_monitor'].includes(String(overlayInput.viewMode))
+      ? overlayInput.viewMode as OverlaySettings['viewMode'] : 'expanded',
+    detectEmulator: ['auto', 'ryujinx', 'yuzu', 'sudachi', 'manual'].includes(String(overlayInput.detectEmulator))
+      ? overlayInput.detectEmulator as OverlaySettings['detectEmulator'] : 'auto',
+    opacity: typeof overlayInput.opacity === 'number' ? Math.max(0.35, Math.min(1, overlayInput.opacity)) : DEFAULT_OVERLAY_SETTINGS.opacity,
+    uiScale: typeof overlayInput.uiScale === 'number' ? Math.max(0.85, Math.min(1.15, overlayInput.uiScale)) : 1,
+    customPresets: Array.isArray(overlayInput.customPresets) ? overlayInput.customPresets.filter(v =>
+      record(v) && typeof v.id === 'string' && typeof v.name === 'string'
+      && Array.isArray(v.categories) && v.categories.every(c => typeof c === 'string')
+      && Array.isArray(v.layers) && v.layers.length > 0 && v.layers.every(layer)
+    ) : [],
+  };
+  const activeProfileId = profiles.some(profile => profile.id === input.activeProfileId)
+    ? String(input.activeProfileId) : profiles[0].id;
+  return { profiles, activeProfileId, spoilers, overlay };
+}
+
+export function loadPersistedState(): SavedState {
+  const base = createDefaultProfile();
+  try {
+    if (typeof window !== 'undefined') {
+      const read = (key: string) => {
+        const value = localStorage.getItem(key);
+        try { return value ? JSON.parse(value) : undefined; } catch { return undefined; }
+      };
+      const saved = normalizeSavedState({
+        profiles: read(STORAGE_KEYS.profiles) ?? [base],
+        activeProfileId: localStorage.getItem(STORAGE_KEYS.activeProfileId),
+        spoilers: read(STORAGE_KEYS.spoilers),
+        overlay: read(STORAGE_KEYS.overlay),
+      });
+      if (saved) return saved;
+    }
+  } catch {
+    // Storage may be unavailable in private contexts.
+  }
+  return { profiles: [base], activeProfileId: base.id, spoilers: DEFAULT_SPOILER_SETTINGS, overlay: DEFAULT_OVERLAY_SETTINGS };
 }
 
 export function savePersistedState(state: {

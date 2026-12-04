@@ -8,7 +8,7 @@ interface QuickSearchModalProps {
   spoilers: SpoilerSettings;
   onClose: () => void;
   onSelectResult: (result: UniversalSearchResult) => void;
-  onJumpToMap: (coords: Coordinates3D, layer: MapLayer, label: string) => void;
+  onJumpToMap: (coords: Coordinates3D, layer: MapLayer, label: string, poiId?: string) => void;
 }
 
 const QUICK_SUGGESTIONS = [
@@ -53,8 +53,10 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
 
   useEffect(() => {
     if (open) {
+      const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       setActiveIndex(0);
-      setTimeout(() => inputRef.current?.focus(), 20);
+      const timer = window.setTimeout(() => inputRef.current?.focus(), 20);
+      return () => { window.clearTimeout(timer); if (previous?.isConnected) previous.focus(); };
     } else {
       setQuery('');
     }
@@ -64,14 +66,31 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
     setActiveIndex(0);
   }, [query]);
 
+  useEffect(() => {
+    if (open) document.getElementById(`quick-result-${activeIndex}`)?.scrollIntoView({ block: 'nearest' });
+  }, [open, activeIndex]);
+
   if (!open) return null;
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Tab') {
+      const targets = e.currentTarget.querySelectorAll<HTMLElement>('input, button:not([disabled])');
+      const first = targets[0], last = targets[targets.length - 1];
+      if (e.shiftKey && document.activeElement === first && last) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last && first) {
+        e.preventDefault();
+        first.focus();
+      }
+      return;
+    }
     if (e.key === 'Escape') {
       e.preventDefault();
       onClose();
       return;
     }
+    if (e.key === 'Enter' && e.target !== inputRef.current) return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       setActiveIndex((idx) => (results.length > 0 ? (idx + 1) % results.length : 0));
@@ -159,6 +178,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
                 return (
                   <li
                     key={res.id}
+                    id={`quick-result-${idx}`}
                     role="option"
                     aria-selected={isSelected}
                     className={`flex items-center justify-between gap-3 px-4 py-2.5 transition-colors ${
@@ -187,7 +207,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
                         {res.spoilerMasked
                           ? 'Clique para abrir o módulo e revelar manualmente se desejar.'
                           : res.subtitle}
-                        {res.coords && !res.spoilerMasked ? ` · ${formatCoords(res.coords)}` : ''}
+                        {res.coords && !res.spoilerMasked ? ` · ${formatCoords(res.coords, res.altitudeKnown)}` : ''}
                       </p>
                     </button>
 
@@ -196,7 +216,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
                         <button
                           type="button"
                           onClick={() => {
-                            onJumpToMap(res.coords!, res.layer!, res.titlePt);
+                            onJumpToMap(res.coords!, res.layer!, res.titlePt, res.module === 'map' ? res.targetId : undefined);
                             onClose();
                           }}
                           className="px-2 py-1 rounded bg-[#13242c] border border-[#243a45] text-[11px] text-[#2dd4bf] hover:border-[#2dd4bf] flex items-center gap-1 whitespace-nowrap"
@@ -211,7 +231,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
                           onSelectResult(res);
                           onClose();
                         }}
-                        aria-label={`Abrir ${res.titlePt}`}
+                        aria-label={res.spoilerMasked ? 'Abrir conteúdo protegido' : `Abrir ${res.titlePt}`}
                         className="p-1.5 rounded text-[#8da9b5] hover:text-[#e6eff2]"
                       >
                         <ArrowRight className="w-3.5 h-3.5" />

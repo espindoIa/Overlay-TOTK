@@ -15,6 +15,7 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut,
 
 struct OverlayState {
     click_through: Arc<AtomicBool>,
+    click_through_recoverable: Arc<AtomicBool>,
     auto_dock: Arc<AtomicBool>,
     preferred_emulator: Arc<Mutex<String>>,
     db: Mutex<TotkDatabase>,
@@ -46,8 +47,12 @@ fn set_click_through(
     state: State<'_, OverlayState>,
     enabled: bool,
 ) -> Result<(), String> {
+    if enabled && !state.click_through_recoverable.load(Ordering::SeqCst) {
+        return Err("O atalho Alt+T está ocupado. Libere-o antes de ativar a passagem de cliques.".into());
+    }
+    apply_click_through(&window, enabled)?;
     state.click_through.store(enabled, Ordering::SeqCst);
-    apply_click_through(&window, enabled)
+    Ok(())
 }
 
 #[tauri::command]
@@ -117,11 +122,13 @@ fn main() {
             let db = TotkDatabase::open(&db_path)?;
 
             let click_through = Arc::new(AtomicBool::new(false));
+            let click_through_recoverable = Arc::new(AtomicBool::new(false));
             let auto_dock = Arc::new(AtomicBool::new(true));
             let preferred_emulator = Arc::new(Mutex::new("auto".to_string()));
 
             app.manage(OverlayState {
                 click_through: Arc::clone(&click_through),
+                click_through_recoverable: Arc::clone(&click_through_recoverable),
                 auto_dock: Arc::clone(&auto_dock),
                 preferred_emulator: Arc::clone(&preferred_emulator),
                 db: Mutex::new(db),
@@ -154,16 +161,18 @@ fn main() {
             let win_ct = overlay_win.clone();
             let ct_flag = Arc::clone(&click_through);
             let alt_t = Shortcut::new(Some(Modifiers::ALT), Code::KeyT);
-            let _ = app.global_shortcut().on_shortcut(alt_t, move |_app, _sc, ev| {
+            let click_hotkey = app.global_shortcut().on_shortcut(alt_t, move |_app, _sc, ev| {
                 if ev.state() == ShortcutState::Pressed {
                     let next = !ct_flag.load(Ordering::SeqCst);
+                    if apply_click_through(&win_ct, next).is_err() { return; }
                     ct_flag.store(next, Ordering::SeqCst);
-                    let _ = apply_click_through(&win_ct, next);
                     if !next {
                         let _ = win_ct.set_focus();
                     }
                 }
             });
+
+            click_through_recoverable.store(click_hotkey.is_ok(), Ordering::SeqCst);
 
             // Global Hotkey 3: Ctrl+Shift+K — Instant Quick Search & focus
             let win_search = overlay_win.clone();
@@ -171,8 +180,9 @@ fn main() {
             let ctrl_shift_k = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyK);
             let _ = app.global_shortcut().on_shortcut(ctrl_shift_k, move |_app, _sc, ev| {
                 if ev.state() == ShortcutState::Pressed {
-                    ct_search.store(false, Ordering::SeqCst);
-                    let _ = apply_click_through(&win_search, false);
+                    if apply_click_through(&win_search, false).is_ok() {
+                        ct_search.store(false, Ordering::SeqCst);
+                    }
                     let _ = win_search.show();
                     let _ = win_search.set_focus();
                     let _ = win_search.emit("overlay://open-quick-search", ());
@@ -184,6 +194,7 @@ fn main() {
             let alt_m = Shortcut::new(Some(Modifiers::ALT), Code::KeyM);
             let _ = app.global_shortcut().on_shortcut(alt_m, move |_app, _sc, ev| {
                 if ev.state() == ShortcutState::Pressed {
+                    let _ = win_map.show();
                     let _ = win_map.emit("overlay://toggle-map-mode", ());
                 }
             });
@@ -197,6 +208,7 @@ fn main() {
                 loop {
                     std::thread::sleep(Duration::from_millis(250));
                     if !dock_enabled.load(Ordering::SeqCst) {
+                        last_rect = None;
                         continue;
                     }
                     let pref = pref_emu
@@ -211,6 +223,8 @@ fn main() {
                             last_rect = Some(cur);
                             let _ = win_dock.emit("overlay://emulator-docked", &info);
                         }
+                    } else {
+                        last_rect = None;
                     }
                 }
             });
