@@ -1,3 +1,4 @@
+import { EQUIPMENT_MAP_POIS } from './equipmentMap';
 import { MapPoi } from '../types/totk';
 import { ALL_SHRINE_AND_LIGHTROOT_POIS } from './shrines';
 
@@ -1292,8 +1293,16 @@ export const WORLD_CURATED_POIS: MapPoi[] = [
 
 export const ALL_MAP_POIS: MapPoi[] = [
   ...ALL_SHRINE_AND_LIGHTROOT_POIS,
-  ...WORLD_CURATED_POIS,
+  ...WORLD_CURATED_POIS.filter(poi => poi.id !== 'weapon-hylian-shield'),
+  ...EQUIPMENT_MAP_POIS.map(poi => {
+    if (poi.id !== 'weapon-hylian-shield') return poi;
+    const guide = WORLD_CURATED_POIS.find(entry => entry.id === poi.id);
+    return guide ? { ...guide, ...poi } : poi;
+  }),
 ];
+
+export const MAP_POI_BY_ID = new Map(ALL_MAP_POIS.map(poi => [poi.id, poi]));
+
 
 export const MAP_REGIONS = [
   'Hyrule Central',

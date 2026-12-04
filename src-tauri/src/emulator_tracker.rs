@@ -44,14 +44,14 @@ const EMULATOR_SIGNATURES: &[(&str, &str)] = &[
 pub fn match_emulator_title(title: &str, preferred: &str) -> Option<&'static str> {
     let lower = title.to_lowercase();
     // Ignore our own overlay window
-    if lower.contains("purah pad") {
+    if lower.contains("purah pad") || preferred.eq_ignore_ascii_case("manual") {
         return None;
     }
 
     let pref = preferred.to_lowercase();
     for (needle, display) in EMULATOR_SIGNATURES {
         if lower.contains(needle) {
-            if pref == "auto" || pref == "manual" || pref.is_empty() {
+            if pref == "auto" || pref.is_empty() || pref == *needle {
                 return Some(display);
             }
             if pref == "ryujinx" && *needle == "ryujinx" {
@@ -64,7 +64,7 @@ pub fn match_emulator_title(title: &str, preferred: &str) -> Option<&'static str
     }
 
     // Fallback: match Tears of the Kingdom title directly when running under custom forks
-    if lower.contains("tears of the kingdom") || lower.contains("0100f2c0115b6000") {
+    if (pref == "auto" || pref.is_empty()) && (lower.contains("tears of the kingdom") || lower.contains("0100f2c0115b6000")) {
         return Some("Switch Emulator (TotK)");
     }
 

@@ -17,7 +17,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { ALL_MAP_POIS, MAP_REGIONS } from '../data/worldPois';
+import { ALL_MAP_POIS, MAP_POI_BY_ID, MAP_REGIONS } from '../data/worldPois';
 import {
   Coordinates3D,
   MapLayer,
@@ -32,6 +32,9 @@ import {
   formatCoords,
   hyruleToNormalized,
   normalizeText,
+  formatPoiCoords,
+  isLocationMasked,
+  matchesLocationQuery,
   normalizedToHyrule,
 } from '../utils/totkEngine';
 import {
@@ -46,7 +49,7 @@ interface HyruleMapViewProps {
   profile: PlayerProfile;
   spoilers: SpoilerSettings;
   overlay: OverlaySettings;
-  focusedPoiId: string | null;
+  focusedPoint: MapPoi | null;
   minimapMode?: boolean;
   defaultFilterOpen?: boolean;
   onUpdateProfile: (updater: (p: PlayerProfile) => PlayerProfile) => void;
@@ -88,7 +91,8 @@ export const CATEGORY_META: Record<PoiCategory, { label: string; color: string; 
   chasm: { label: 'Abismos', color: '#ef4444', short: 'A' },
   boss: { label: 'Chefes & Minichefes', color: '#fb7185', short: 'B' },
   armor: { label: 'Armaduras & Roupas', color: '#60a5fa', short: 'R' },
-  weapon: { label: 'Armas & Escudos', color: '#f97316', short: 'W' },
+  chest: { label: 'Baús gerais', color: '#facc82', short: '▣' },
+  weapon: { label: 'Armas, Arcos e Escudos', color: '#f97316', short: 'W' },
   dispenser: { label: 'Dispensadores Zonai', color: '#a3e635', short: 'Z' },
   resource: { label: 'Recursos & Culinária', color: '#4ade80', short: 'C' },
   collectible: { label: 'Coletáveis & Serviços', color: '#facc15', short: 'K' },
@@ -96,16 +100,20 @@ export const CATEGORY_META: Record<PoiCategory, { label: string; color: string; 
   stable: { label: 'Estábulos', color: '#d97706', short: 'E' },
 };
 
-const ALL_CATEGORIES = Object.keys(CATEGORY_META).filter((c) => c !== 'stable') as PoiCategory[];
+const ALL_CATEGORIES = Object.keys(CATEGORY_META) as PoiCategory[];
+
+const DEFAULT_CATEGORIES: PoiCategory[] = ['tower', 'shrine', 'lightroot', 'settlement', 'stable', 'fairy'];
 
 const MAP_PRESETS: { id: string; label: string; categories: PoiCategory[]; layer?: MapLayer; maxSpoiler?: 1 | 2 | 3 }[] = [
+  { id: 'preset-default', label: 'Viagem e exploração', categories: DEFAULT_CATEGORIES },
+  { id: 'preset-chests', label: 'Baús do tesouro', categories: ['chest', 'armor', 'weapon'] },
   { id: 'preset-initial', label: 'Exploração inicial sem spoilers', categories: ['tower', 'shrine', 'settlement', 'fairy', 'chasm'], layer: 'surface', maxSpoiler: 1 },
   { id: 'preset-gear', label: 'Melhores armas e armaduras', categories: ['armor', 'weapon', 'settlement', 'fairy'] },
   { id: 'preset-hearts', label: 'Corações, vigor e bateria', categories: ['shrine', 'lightroot', 'dispenser', 'secret'] },
   { id: 'preset-farm', label: 'Farmar rupias, Zonaite e comida', categories: ['boss', 'resource', 'dispenser', 'weapon'] },
   { id: 'preset-depths', label: 'Explorar as Profundezas', categories: ['lightroot', 'bargainer', 'boss', 'secret', 'weapon'], layer: 'depths' },
   { id: 'preset-temples', label: 'Preparação para Templos', categories: ['temple', 'tower', 'settlement', 'fairy'] },
-  { id: 'preset-all', label: 'Tudo (100% Hyrule)', categories: ALL_CATEGORIES },
+  { id: 'preset-all', label: 'Todas as categorias', categories: ALL_CATEGORIES },
 ];
 
 interface RenderedHitTarget {
@@ -120,7 +128,7 @@ export const HyruleMapView: React.FC<HyruleMapViewProps> = ({
   profile,
   spoilers,
   overlay,
-  focusedPoiId,
+  focusedPoint,
   minimapMode = false,
   defaultFilterOpen,
   onUpdateProfile,
@@ -133,35 +141,20 @@ export const HyruleMapView: React.FC<HyruleMapViewProps> = ({
   const [filterOpen, setFilterOpen] = useState<boolean>(() => {
     if (defaultFilterOpen !== undefined) return defaultFilterOpen;
     if (minimapMode) return false;
-    if (typeof window !== 'undefined' && window.innerWidth < 768) return false;
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) return false;
     return true;
   });
   const [routePanelOpen, setRoutePanelOpen] = useState<boolean>(false);
-  const [selectedCategories, setSelectedCategories] = useState<PoiCategory[]>([
-    'tower',
-    'shrine',
-    'lightroot',
-    'temple',
-    'fairy',
-    'settlement',
-    'armor',
-    'weapon',
-    'boss',
-    'dispenser',
-    'resource',
-    'bargainer',
-    'chasm',
-    'geoglyph',
-    'collectible',
-    'secret',
-  ]);
+  const [selectedCategories, setSelectedCategories] = useState<PoiCategory[]>(DEFAULT_CATEGORIES);
+  const [chestsOnly, setChestsOnly] = useState(false);
+  const [resultLimit, setResultLimit] = useState(10);
   const [selectedRegion, setSelectedRegion] = useState<string>('ALL');
   const [hideCompleted, setHideCompleted] = useState<boolean>(false);
   const [filterSearch, setFilterSearch] = useState<string>('');
-  const [activePresetId, setActivePresetId] = useState<string>('preset-all');
+  const [activePresetId, setActivePresetId] = useState<string>('preset-default');
   const [customPresetName, setCustomPresetName] = useState<string>('');
 
-  const [selectedPoiId, setSelectedPoiId] = useState<string | null>(focusedPoiId);
+  const [selectedPoiId, setSelectedPoiId] = useState<string | null>(focusedPoint?.id ?? null);
   const [copiedCoords, setCopiedCoords] = useState<boolean>(false);
   const [cursorCoords, setCursorCoords] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [hoveredPoiName, setHoveredPoiName] = useState<string | null>(null);
@@ -189,11 +182,6 @@ export const HyruleMapView: React.FC<HyruleMapViewProps> = ({
   const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchStartRef = useRef<{ dist: number; zoom: number } | null>(null);
   const [tilesLoadedTick, setTilesLoadedTick] = useState(0);
-  const [tileHudInfo, setTileHudInfo] = useState<{ z: number; visible: number; cached: number }>({
-    z: 0,
-    visible: 1,
-    cached: 0,
-  });
 
   // Helper to request a tile into the bounded LRU cache asynchronously
   const requestTile = (key: string, url: string) => {
@@ -220,37 +208,47 @@ export const HyruleMapView: React.FC<HyruleMapViewProps> = ({
     });
   }, []);
 
-  // React to external focus request (e.g. from Armor/Weapons/Search "Ver no mapa")
-  useEffect(() => {
-    if (!focusedPoiId) return;
-    const poi = ALL_MAP_POIS.find((p) => p.id === focusedPoiId);
-    if (!poi) return;
+  const centerPoi = (poi: MapPoi) => {
     setActiveLayer(poi.layer);
     setSelectedPoiId(poi.id);
-    if (!selectedCategories.includes(poi.category)) {
-      setSelectedCategories((prev) => [...prev, poi.category]);
-    }
     const { nx, ny } = hyruleToNormalized(poi.coords.x, poi.coords.y);
-    setCamera((c) => ({ cx: nx, cy: ny, zoom: Math.max(c.zoom, 2.2) }));
-  }, [focusedPoiId]);
+    setCamera(c => ({ cx: nx, cy: ny, zoom: Math.max(c.zoom, 3.2) }));
+    if (window.innerWidth < 1024) setFilterOpen(false);
+  };
+
+  useEffect(() => {
+    if (!focusedPoint) return;
+    setSelectedCategories(previous => previous.includes(focusedPoint.category)
+      ? previous : [...previous, focusedPoint.category]);
+    setSelectedRegion('ALL');
+    setFilterSearch('');
+    setChestsOnly(false);
+    setActivePresetId('');
+    centerPoi(focusedPoint);
+  }, [focusedPoint]);
 
   const completedSet = useMemo(() => new Set(profile.completedPoiIds), [profile.completedPoiIds]);
+  const selectedPoi = selectedPoiId === focusedPoint?.id
+    ? focusedPoint : MAP_POI_BY_ID.get(selectedPoiId ?? '') ?? null;
+  const isPoiMasked = (poi: MapPoi) => isLocationMasked(poi.spoilerLevel, poi.spoilerTopic, poi.id, spoilers);
 
   const filteredPois = useMemo(() => {
     const q = normalizeText(filterSearch);
-    return ALL_MAP_POIS.filter((poi) => {
-      if (poi.layer !== activeLayer) return false;
-      if (!selectedCategories.includes(poi.category)) return false;
+    return ALL_MAP_POIS.filter(poi => {
+      if (poi.layer !== activeLayer || !selectedCategories.includes(poi.category)) return false;
+      if (chestsOnly && poi.acquisition !== 'chest') return false;
       if (selectedRegion !== 'ALL' && poi.region !== selectedRegion) return false;
       if (hideCompleted && (completedSet.has(poi.id) || profile.shrineStatuses[poi.id]?.completed)) return false;
       if (spoilers.naturalExplorationMode && poi.region !== profile.currentRegion && poi.category !== 'tower') return false;
-      if (q) {
-        const hay = normalizeText(`${poi.namePt} ${poi.nameEn} ${poi.region} ${poi.subcategory ?? ''}`);
-        if (!hay.includes(q)) return false;
-      }
-      return true;
+      if (!q) return true;
+      if (isLocationMasked(poi.spoilerLevel, poi.spoilerTopic, poi.id, spoilers)) return false;
+      return matchesLocationQuery(poi, q);
     });
-  }, [activeLayer, selectedCategories, selectedRegion, hideCompleted, completedSet, profile.shrineStatuses, profile.currentRegion, spoilers.naturalExplorationMode, filterSearch]);
+  }, [activeLayer, selectedCategories, selectedRegion, chestsOnly, hideCompleted, completedSet, profile.shrineStatuses, profile.currentRegion, spoilers, filterSearch]);
+
+  // Explicit selections remain visible while browsing search results or crossing layers.
+  const displayPois = useMemo(() => selectedPoi?.layer === activeLayer && !filteredPois.some(poi => poi.id === selectedPoi.id)
+    ? [...filteredPois, selectedPoi] : filteredPois, [selectedPoi, activeLayer, filteredPois]);
 
   // Mirror points (Surface Shrines shown faintly on Depths, or Depths Lightroots shown faintly on Surface)
   const mirrorPois = useMemo(() => {
@@ -258,11 +256,6 @@ export const HyruleMapView: React.FC<HyruleMapViewProps> = ({
     const targetCategory: PoiCategory = activeLayer === 'surface' ? 'lightroot' : 'shrine';
     return ALL_MAP_POIS.filter((p) => p.category === targetCategory && p.mirrorId);
   }, [mirrorOverlay, activeLayer]);
-
-  const selectedPoi = useMemo(
-    () => (selectedPoiId ? ALL_MAP_POIS.find((p) => p.id === selectedPoiId) ?? null : null),
-    [selectedPoiId]
-  );
 
   const selectedMirrorPoi = useMemo(
     () => (selectedPoi?.mirrorId ? ALL_MAP_POIS.find((p) => p.id === selectedPoi.mirrorId) ?? null : null),
@@ -320,7 +313,7 @@ export const HyruleMapView: React.FC<HyruleMapViewProps> = ({
       ctx.fillRect(0, 0, width, height);
 
       const { mapW, mapH, originX, originY } = getMapMetrics(width, height, camera);
-      const { z: activeTileZ, tiles: visibleTiles } = computeVisibleTiles({
+      const { tiles: visibleTiles } = computeVisibleTiles({
         layer: activeLayer,
         originX,
         originY,
@@ -373,13 +366,6 @@ export const HyruleMapView: React.FC<HyruleMapViewProps> = ({
         }
       }
 
-      setTileHudInfo((prev) => {
-        const cachedCount = tileCacheRef.current.size();
-        if (prev.z === activeTileZ && prev.visible === visibleTiles.length && prev.cached === cachedCount) {
-          return prev;
-        }
-        return { z: activeTileZ, visible: visibleTiles.length, cached: cachedCount };
-      });
 
       // Subtle coordinate grid lines (every 1000 Hyrule units)
       ctx.strokeStyle = activeLayer === 'depths' ? 'rgba(167, 139, 250, 0.12)' : 'rgba(15, 23, 28, 0.22)';
@@ -442,11 +428,11 @@ export const HyruleMapView: React.FC<HyruleMapViewProps> = ({
 
       // Automatic spatial clustering at lower zoom levels for high performance & clarity
       const targets: RenderedHitTarget[] = [];
-      const shouldCluster = camera.zoom < 1.35 && !minimapMode;
+      const shouldCluster = camera.zoom < 5.5;
       const cellSize = 36;
       const grid = new Map<string, { pois: MapPoi[]; sumX: number; sumY: number }>();
 
-      for (const poi of filteredPois) {
+      for (const poi of displayPois) {
         const { nx, ny } = hyruleToNormalized(poi.coords.x, poi.coords.y);
         const sx = originX + nx * mapW;
         const sy = originY + ny * mapH;
@@ -618,8 +604,8 @@ export const HyruleMapView: React.FC<HyruleMapViewProps> = ({
         }
 
         // Label at higher zoom or for selected / towers / temples
-        if (isSelected || (camera.zoom >= 2.1 && !minimapMode) || (poi.category === 'temple' && camera.zoom >= 1.1)) {
-          const label = poi.namePt.replace('Santuário ', '').replace('Raiz de Luz ', '');
+        if (isSelected || (camera.zoom >= 2.1 && !minimapMode && !poi.acquisition) || (poi.category === 'temple' && camera.zoom >= 1.1)) {
+          const label = (isPoiMasked(poi) ? 'Local protegido' : poi.namePt).replace('Santuário ', '').replace('Raiz de Luz ', '');
           ctx.font = '600 11px "Plus Jakarta Sans", sans-serif';
           const tw = ctx.measureText(label).width;
           ctx.fillStyle = 'rgba(11, 17, 20, 0.88)';
@@ -668,10 +654,10 @@ export const HyruleMapView: React.FC<HyruleMapViewProps> = ({
     const ro = new ResizeObserver(() => render());
     ro.observe(container);
     return () => ro.disconnect();
-  }, [activeLayer, camera, filteredPois, mirrorPois, mirrorOverlay, selectedPoiId, completedSet, profile.shrineStatuses, profile.playerCoords, profile.currentLayer, profile.activeRoute, tilesLoadedTick, minimapMode]);
+  }, [activeLayer, camera, displayPois, spoilers, mirrorPois, mirrorOverlay, selectedPoiId, completedSet, profile.shrineStatuses, profile.playerCoords, profile.currentLayer, profile.activeRoute, tilesLoadedTick, minimapMode]);
 
   // Pointer & Wheel Handlers
-  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+  const handleWheel = (e: WheelEvent) => {
     e.preventDefault();
     const factor = e.deltaY < 0 ? 1.18 : 0.85;
     setCamera((c) => ({
@@ -679,6 +665,12 @@ export const HyruleMapView: React.FC<HyruleMapViewProps> = ({
       zoom: Math.min(6.5, Math.max(0.85, c.zoom * factor)),
     }));
   };
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    canvas?.addEventListener('wheel', handleWheel, { passive: false });
+    return () => canvas?.removeEventListener('wheel', handleWheel);
+  }, []);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -743,7 +735,7 @@ export const HyruleMapView: React.FC<HyruleMapViewProps> = ({
 
     // Hover hit test
     const hit = hitTargetsRef.current.find((t) => Math.hypot(t.sx - mx, t.sy - my) <= t.r + 4);
-    setHoveredPoiName(hit?.poi ? hit.poi.namePt : hit?.clusterPois ? `${hit.clusterPois.length} pontos agrupados (clique para aproximar)` : null);
+    setHoveredPoiName(hit?.poi ? (isPoiMasked(hit.poi) ? 'Local protegido contra spoilers' : hit.poi.namePt) : hit?.clusterPois ? `${hit.clusterPois.length} pontos agrupados (clique para aproximar)` : null);
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -785,6 +777,9 @@ export const HyruleMapView: React.FC<HyruleMapViewProps> = ({
 
   const applyPreset = (presetId: string) => {
     setActivePresetId(presetId);
+    setChestsOnly(presetId === 'preset-chests');
+    setSelectedPoiId(null);
+    setResultLimit(10);
     const builtIn = MAP_PRESETS.find((p) => p.id === presetId);
     if (builtIn) {
       setSelectedCategories(builtIn.categories);
@@ -799,7 +794,7 @@ export const HyruleMapView: React.FC<HyruleMapViewProps> = ({
   };
 
   const toggleCategory = (cat: PoiCategory) => {
-    setActivePresetId('custom');
+    setActivePresetId('');
     setSelectedCategories((prev) =>
       prev.includes(cat) ? prev.filter((c) => c !== cat) : [...prev, cat]
     );
@@ -858,11 +853,14 @@ export const HyruleMapView: React.FC<HyruleMapViewProps> = ({
     }));
   };
 
-  const handleCopyCoords = (coords: Coordinates3D) => {
-    const txt = formatCoords(coords);
-    navigator.clipboard?.writeText(txt).catch(() => {});
-    setCopiedCoords(true);
-    setTimeout(() => setCopiedCoords(false), 1600);
+  const handleCopyCoords = async (coords: Coordinates3D, altitudeKnown = true) => {
+    try {
+      await navigator.clipboard.writeText(formatCoords(coords, altitudeKnown));
+      setCopiedCoords(true);
+      setTimeout(() => setCopiedCoords(false), 1600);
+    } catch {
+      setCopiedCoords(false);
+    }
   };
 
   const jumpToMirror = () => {
@@ -874,13 +872,6 @@ export const HyruleMapView: React.FC<HyruleMapViewProps> = ({
     }
     const { nx, ny } = hyruleToNormalized(selectedMirrorPoi.coords.x, selectedMirrorPoi.coords.y);
     setCamera((c) => ({ cx: nx, cy: ny, zoom: Math.max(c.zoom, 2.2) }));
-  };
-
-  const isPoiMasked = (poi: MapPoi) => {
-    if (spoilers.revealedIds.includes(poi.id)) return false;
-    if (poi.spoilerLevel > spoilers.level) return true;
-    if (poi.spoilerTopic && spoilers.maskedTopics[poi.spoilerTopic]) return true;
-    return false;
   };
 
   const routeTotalDistance = useMemo(() => {
@@ -897,13 +888,13 @@ export const HyruleMapView: React.FC<HyruleMapViewProps> = ({
       {!minimapMode && filterOpen && (
         <aside
           aria-label="Filtros do mapa"
-          className="fixed md:static inset-x-0 bottom-0 md:inset-auto w-full md:w-72 shrink-0 max-h-[75vh] md:max-h-full h-auto md:h-full bg-[#10191e] border-t md:border-t-0 md:border-r border-[#22353f] rounded-t-xl md:rounded-none flex flex-col overflow-hidden z-30 md:z-10 shadow-2xl md:shadow-none"
+          className="fixed lg:static inset-x-0 bottom-0 lg:inset-auto w-full lg:w-64 shrink-0 max-h-[75vh] lg:max-h-full h-auto lg:h-full bg-[#10191e] border-t lg:border-t-0 lg:border-r border-[#22353f] rounded-t-xl lg:rounded-none flex flex-col overflow-hidden z-30 lg:z-10 shadow-2xl lg:shadow-none"
         >
           <div className="px-4 py-3 border-b border-[#22353f] flex items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold text-[#e6eff2]">Filtros de Hyrule</h2>
               <p className="text-xs text-[#7c9aa6] tabular-nums">
-                {filteredPois.length} marcadores visíveis
+                {filteredPois.length} {filteredPois.length === 1 ? 'marcador visível' : 'marcadores visíveis'}
               </p>
             </div>
             <button
@@ -923,8 +914,8 @@ export const HyruleMapView: React.FC<HyruleMapViewProps> = ({
               <input
                 type="text"
                 value={filterSearch}
-                onChange={(e) => setFilterSearch(e.target.value)}
-                placeholder="Filtrar marcador ou santuário..."
+                onChange={e => { setFilterSearch(e.target.value); setResultLimit(10); setSelectedPoiId(null); }}
+                placeholder="Item, local ou coordenadas"
                 aria-label="Filtrar marcadores do mapa"
                 className="w-full bg-[#0b1216] border border-[#243740] rounded px-8 py-1.5 text-xs text-[#e6eff2] placeholder-[#5e7c88] focus:outline-none focus:border-[#2dd4bf]"
               />
@@ -951,6 +942,7 @@ export const HyruleMapView: React.FC<HyruleMapViewProps> = ({
                 onChange={(e) => applyPreset(e.target.value)}
                 className="w-full bg-[#0b1216] border border-[#243740] rounded px-2.5 py-1.5 text-xs text-[#e6eff2] focus:outline-none focus:border-[#2dd4bf]"
               >
+                <option value="">Filtros personalizados</option>
                 {MAP_PRESETS.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.label}
@@ -988,14 +980,14 @@ export const HyruleMapView: React.FC<HyruleMapViewProps> = ({
             <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#1e2f38]">
               <button
                 type="button"
-                onClick={() => setSelectedCategories(ALL_CATEGORIES)}
+                onClick={() => { setSelectedCategories(ALL_CATEGORIES); setChestsOnly(false); setActivePresetId('preset-all'); }}
                 className="text-xs text-[#2dd4bf] hover:underline whitespace-nowrap"
               >
                 Marcar tudo
               </button>
               <button
                 type="button"
-                onClick={() => setSelectedCategories([])}
+                onClick={() => { setSelectedCategories([]); setSelectedPoiId(null); setActivePresetId(''); }}
                 className="text-xs text-[#8da9b5] hover:text-[#e6eff2] whitespace-nowrap"
               >
                 Desmarcar tudo
@@ -1010,6 +1002,37 @@ export const HyruleMapView: React.FC<HyruleMapViewProps> = ({
                 Ocultar feitos
               </label>
             </div>
+
+            <label className="flex items-center gap-2 text-sm text-[#c5d9e0]">
+              <input type="checkbox" checked={chestsOnly} onChange={e => {
+                setChestsOnly(e.target.checked);
+                if (e.target.checked) setSelectedCategories(previous =>
+                  Array.from(new Set<PoiCategory>([...previous, 'chest', 'armor', 'weapon']))
+                );
+                setSelectedPoiId(null);
+                setActivePresetId('');
+              }} className="accent-[#2dd4bf]" />
+              Só baús, inclusive de equipamento
+            </label>
+
+            {filterSearch.trim() && (
+              <section className="space-y-2" aria-label="Resultados do filtro">
+                {filteredPois.length ? filteredPois.slice(0, resultLimit).map(poi => (
+                  <button type="button" key={poi.id} onClick={() => centerPoi(poi)}
+                    className="block w-full rounded border border-[#29454d] bg-[#14252b] p-2 text-left hover:border-[#5ccfbf]">
+                    <span className="block text-xs font-semibold text-[#e6eff2]">{poi.namePt}</span>
+                    <span className="block text-xs text-[#a1bac3]">{formatPoiCoords(poi)}</span>
+                  </button>
+                )) : <p className="rounded border border-[#29454d] p-2 text-xs text-[#a1bac3]">
+                  Nenhum resultado nesta camada e nestas categorias. Experimente ativar mais tipos de marcador.
+                </p>}
+                {filteredPois.length > resultLimit && (
+                  <button type="button" className="text-xs text-[#2dd4bf]" onClick={() => setResultLimit(n => n + 10)}>
+                    Mostrar mais resultados
+                  </button>
+                )}
+              </section>
+            )}
 
             {/* Category Checkboxes */}
             <div className="space-y-1">
@@ -1081,11 +1104,14 @@ export const HyruleMapView: React.FC<HyruleMapViewProps> = ({
         <canvas
           ref={canvasRef}
           data-testid="hyrule-map-canvas"
-          onWheel={handleWheel}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerUp}
+          onPointerCancel={e => {
+            activePointersRef.current.delete(e.pointerId);
+            pinchStartRef.current = null;
+            dragRef.current.dragging = false;
+          }}
           className="w-full h-full block touch-none cursor-grab active:cursor-grabbing"
         />
 
@@ -1115,7 +1141,7 @@ export const HyruleMapView: React.FC<HyruleMapViewProps> = ({
                   type="button"
                   role="tab"
                   aria-selected={active}
-                  onClick={() => setActiveLayer(layer)}
+                  onClick={() => { setActiveLayer(layer); setSelectedPoiId(null); setResultLimit(10); }}
                   className={`px-3 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
                     active
                       ? 'bg-[#2dd4bf] text-[#081316]'
@@ -1177,7 +1203,7 @@ export const HyruleMapView: React.FC<HyruleMapViewProps> = ({
             </span>
             <span aria-hidden="true">·</span>
             <span className="font-mono-tabular">
-              Zoom {camera.zoom.toFixed(1)}× · Tile z{tileHudInfo.z} ({tileHudInfo.visible})
+              Zoom {camera.zoom.toFixed(1)}×
             </span>
           </div>
         </div>
@@ -1298,7 +1324,7 @@ export const HyruleMapView: React.FC<HyruleMapViewProps> = ({
       {!minimapMode && selectedPoi && (
         <aside
           aria-label="Detalhes do marcador selecionado"
-          className="fixed md:static inset-x-0 bottom-0 md:inset-auto w-full md:w-88 shrink-0 max-h-[72vh] md:max-h-full h-auto md:h-full bg-[#10191e] border-t md:border-t-0 md:border-l border-[#22353f] rounded-t-xl md:rounded-none flex flex-col overflow-hidden z-30 md:z-10 shadow-2xl md:shadow-none"
+          className="fixed lg:static inset-x-0 bottom-0 lg:inset-auto w-full lg:w-72 shrink-0 max-h-[72vh] lg:max-h-full h-auto lg:h-full bg-[#10191e] border-t lg:border-t-0 lg:border-l border-[#22353f] rounded-t-xl lg:rounded-none flex flex-col overflow-hidden z-30 lg:z-10 shadow-2xl lg:shadow-none"
         >
           <div className="px-4 py-3 border-b border-[#22353f] flex items-start justify-between gap-2">
             <div className="min-w-0">
@@ -1346,6 +1372,7 @@ export const HyruleMapView: React.FC<HyruleMapViewProps> = ({
               </div>
             ) : (
               <>
+                {selectedPoi.acquisition && selectedPoi.accessNotes && <p className="text-sm text-[#c3d8df] leading-relaxed">{selectedPoi.accessNotes}</p>}
                 {selectedPoi.image && (
                   <SafeImage
                     src={selectedPoi.image}
@@ -1358,11 +1385,11 @@ export const HyruleMapView: React.FC<HyruleMapViewProps> = ({
                 <div className="space-y-2">
                   <div className="flex items-center justify-between text-xs bg-[#0c1418] border border-[#1f313b] rounded px-3 py-2">
                     <span className="font-mono-tabular text-[#e6eff2]">
-                      {formatCoords(selectedPoi.coords)}
+                      {formatPoiCoords(selectedPoi)}
                     </span>
                     <button
                       type="button"
-                      onClick={() => handleCopyCoords(selectedPoi.coords)}
+                      onClick={() => handleCopyCoords(selectedPoi.coords, selectedPoi.altitudeKnown)}
                       className="flex items-center gap-1 text-[#2dd4bf] hover:underline whitespace-nowrap"
                     >
                       {copiedCoords ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
@@ -1376,15 +1403,15 @@ export const HyruleMapView: React.FC<HyruleMapViewProps> = ({
                     <span className="font-mono-tabular">
                       {distance2D(profile.playerCoords, selectedPoi.coords).toLocaleString('pt-BR')} m de Link
                     </span>
-                    <span aria-hidden="true">·</span>
-                    <span>Teletransporte: {selectedPoi.nearestTeleport}</span>
+                    {selectedPoi.nearestTeleport && <span>Teletransporte: {selectedPoi.nearestTeleport}</span>}
                   </div>
                 </div>
 
                 {/* Primary Actions Row */}
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 xl:grid-cols-2 gap-2">
                   <button
                     type="button"
+                    disabled={selectedPoi.acquisition === 'reference'}
                     onClick={() => togglePoiCompleted(selectedPoi)}
                     className={`py-2 px-3 rounded text-xs font-medium flex items-center justify-center gap-1.5 border transition-colors whitespace-nowrap ${
                       completedSet.has(selectedPoi.id)
@@ -1393,7 +1420,7 @@ export const HyruleMapView: React.FC<HyruleMapViewProps> = ({
                     }`}
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    {completedSet.has(selectedPoi.id) ? 'Concluído' : 'Marcar concluído'}
+                    {selectedPoi.acquisition === 'chest' ? (completedSet.has(selectedPoi.id) ? 'Baú coletado' : 'Marcar baú coletado') : completedSet.has(selectedPoi.id) ? 'Concluído' : 'Marcar concluído'}
                   </button>
 
                   <button
@@ -1485,7 +1512,7 @@ export const HyruleMapView: React.FC<HyruleMapViewProps> = ({
                 )}
 
                 {/* Progressive Spoiler Assistance */}
-                <div className="space-y-2.5">
+                {!selectedPoi.acquisition && <div className="space-y-2.5">
                   <div className="p-3 rounded bg-[#0c1418] border border-[#1f313b]">
                     <p className="text-xs font-semibold text-[#2dd4bf] mb-1">Nível 1 · Dica Sutil</p>
                     <p className="text-xs text-[#c5d9e0] leading-relaxed">{selectedPoi.hintSubtle}</p>
@@ -1508,7 +1535,7 @@ export const HyruleMapView: React.FC<HyruleMapViewProps> = ({
                       <p className="text-xs text-[#d6e5ea] leading-relaxed">{selectedPoi.fullSolution}</p>
                     </div>
                   ) : null}
-                </div>
+                </div>}
 
                 {/* Rewards & Gear */}
                 {selectedPoi.rewards && selectedPoi.rewards.length > 0 && (
@@ -1546,7 +1573,8 @@ export const HyruleMapView: React.FC<HyruleMapViewProps> = ({
                 </div>
 
                 <p className="text-[11px] text-[#607d89] pt-2 border-t border-[#1e2f38]">
-                  Fonte: {selectedPoi.sourceRef} · v{selectedPoi.gameVersion}
+                  Fonte: {selectedPoi.sourceUrl ? <a href={selectedPoi.sourceUrl} target="_blank" rel="noreferrer" className="text-[#8ee6d1] underline">{selectedPoi.sourceRef}</a> : selectedPoi.sourceRef}
+                  {selectedPoi.gameVersion && ` · v${selectedPoi.gameVersion}`}
                 </p>
               </>
             )}

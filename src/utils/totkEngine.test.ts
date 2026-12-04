@@ -191,3 +191,35 @@ test('tiled map engine selects LOD, performs frustum culling, and enforces LRU c
   assert.equal(cache.has('k8'), true);
 });
 
+
+test('treasure and equipment atlas supports bilingual names, exact coordinates and missing altitude', async () => {
+  const { EQUIPMENT_MAP_POIS, equipmentSites } = await import('../data/equipmentMap');
+  const { formatPoiCoords, matchesLocationQuery } = await import('./totkEngine');
+  assert.equal(EQUIPMENT_MAP_POIS.length, 3374);
+  assert.equal(EQUIPMENT_MAP_POIS.filter(p => p.acquisition === 'chest').length, 1286);
+  assert.equal(EQUIPMENT_MAP_POIS.filter(p => p.category === 'armor').length, 82);
+  assert.equal(new Set(EQUIPMENT_MAP_POIS.map(p => p.id)).size, EQUIPMENT_MAP_POIS.length);
+  const shield = equipmentSites('Hylian Shield', 'weapon')[0];
+  assert.equal(formatPoiCoords(shield), '-0153, 1157, 0038');
+  assert(matchesLocationQuery(shield, 'bau escudo hyliano'));
+  assert(searchKnowledgeBase('-0153 1157 0038', DEFAULT_SPOILER_SETTINGS).some(r => r.targetId === shield.id));
+  const armor = equipmentSites('Climber’s Bandanna', 'armor')[0];
+  assert.equal(armor?.layer, 'surface');
+  const incomplete = EQUIPMENT_MAP_POIS.find(p => p.altitudeKnown === false)!;
+  assert.equal(formatPoiCoords(incomplete).split(',').length, 2);
+});
+
+test('backup parser repairs partial records and keeps native click-through disabled at startup', async () => {
+  const { normalizeSavedState } = await import('./storage');
+  const saved = normalizeSavedState({
+    profiles: [null, { id: 'valid', name: 'Aventura', inventory: { apple: 3, broken: 'invalid' } }, { id: 'valid' }],
+    activeProfileId: 'missing', spoilers: { level: 5, maskedTopics: null },
+    overlay: { viewMode: 'hidden', clickThroughPreview: true },
+  });
+  assert.equal(saved?.activeProfileId, 'valid');
+  assert.deepEqual(saved?.profiles[0].inventory, { apple: 3 });
+  assert.equal(saved?.overlay.viewMode, 'expanded');
+  assert.equal(saved?.overlay.clickThroughPreview, false);
+  assert.equal(saved?.spoilers.maskedTopics.secrets, true);
+  assert.equal(normalizeSavedState({ profiles: [null] }), null);
+});

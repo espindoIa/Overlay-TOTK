@@ -20,7 +20,6 @@ import {
 import {
   EmulatorWindowInfo,
   invokeDetectEmulatorWindow,
-  invokeNativeAutoDock,
   invokeNativeClickThrough,
   isTauriDesktopRuntime,
 } from '../utils/tauriBridge';
@@ -480,8 +479,11 @@ export const OverlaySettingsView: React.FC<OverlaySettingsViewProps> = ({
 
   const handleToggleClickThrough = async () => {
     const next = !overlay.clickThroughPreview;
-    onUpdateOverlay((o) => ({ ...o, clickThroughPreview: next }));
-    await invokeNativeClickThrough(next);
+    if (isTauri && !await invokeNativeClickThrough(next)) {
+      setEmuProbeMessage('O Windows não aplicou a alteração de passagem de cliques.');
+      return;
+    }
+    onUpdateOverlay(o => ({ ...o, clickThroughPreview: next }));
   };
 
   const handleProbeEmulator = async () => {
@@ -494,10 +496,7 @@ export const OverlaySettingsView: React.FC<OverlaySettingsViewProps> = ({
     const info = await invokeDetectEmulatorWindow();
     setEmuProbe(info);
     if (info.found) {
-      await invokeNativeAutoDock(true, overlay.detectEmulator);
-      setEmuProbeMessage(
-        `Acoplado em ${info.emulatorName} (${info.width}×${info.height} @ ${info.x},${info.y}).`
-      );
+      setEmuProbeMessage(`Detectado: ${info.emulatorName} (${info.width}×${info.height} @ ${info.x},${info.y}).`);
     } else {
       setEmuProbeMessage('Nenhum emulador (Ryujinx/Yuzu/Sudachi) aberto no momento.');
     }
@@ -562,19 +561,15 @@ export const OverlaySettingsView: React.FC<OverlaySettingsViewProps> = ({
                 </label>
 
                 <label className="space-y-1">
-                  <span className="text-[#9bb5c0]">Atalho Consulta Rápida</span>
-                  <input
-                    type="text"
-                    value={overlay.hotkeys.quickSearch}
-                    onChange={(e) =>
-                      onUpdateOverlay((o) => ({
-                        ...o,
-                        hotkeys: { ...o.hotkeys, quickSearch: e.target.value },
-                      }))
-                    }
-                    className="w-full font-mono-tabular bg-[#0a1013] border border-[#243740] rounded px-2.5 py-1.5 text-[#e6eff2]"
-                  />
+                  <span className="text-[#9bb5c0]">Escala da interface · {Math.round(overlay.uiScale * 100)}%</span>
+                  <input type="range" min="0.85" max="1.15" step="0.05" value={overlay.uiScale}
+                    onChange={event => onUpdateOverlay(o => ({ ...o, uiScale: Number(event.target.value) }))}
+                    className="block w-full accent-[#2dd4bf]" />
                 </label>
+                <p className="space-y-1 text-[#9bb5c0]">
+                  <span className="block">Atalho de busca</span>
+                  <kbd className="font-mono-tabular text-[#e6eff2]">{isTauri ? 'Ctrl + Shift + K global · Ctrl + K na janela' : 'Ctrl + K na página'}</kbd>
+                </p>
               </div>
 
               <div className="flex items-center justify-between pt-2 border-t border-[#1e2f38] gap-3">
@@ -628,7 +623,7 @@ export const OverlaySettingsView: React.FC<OverlaySettingsViewProps> = ({
                     Suporte a Controle (Gamepad API): {gamepadName ?? 'Nenhum controle detectado no navegador'}
                   </p>
                   <p>
-                    Conecte um DualSense ou controle Xbox e pressione qualquer botão para navegar. Atalho nativo configurável: {overlay.hotkeys.gamepadCombo}.
+                    Conecte um DualSense ou controle Xbox e pressione qualquer botão para navegar. O indicador mostra quando o navegador reconhece o controle.
                   </p>
                 </div>
               </div>

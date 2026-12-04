@@ -1,9 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowLeftRight, Check, MapPin, Shield } from 'lucide-react';
 import { ARMOR_SETS } from '../data/armor';
 import { ARMOR_SET_ART, MODULE_HERO_ART } from '../data/totkVisuals';
-import { ArmorSet, Coordinates3D, MapLayer, PlayerProfile } from '../types/totk';
-import { computeArmorUpgradePlan, formatCoords } from '../utils/totkEngine';
+import { ArmorSet, PlayerProfile } from '../types/totk';
+import { computeArmorUpgradePlan, formatCoords, formatPoiCoords, normalizeText } from '../utils/totkEngine';
+import { equipmentSites } from '../data/equipmentMap';
+import { EquipmentLocations, type JumpToMap } from './EquipmentLocations';
 import { SafeImage } from './SafeImage';
 import { RupeeIcon, TotkModuleBanner } from './TotkIcons';
 
@@ -11,7 +13,7 @@ interface ArmorEncyclopediaViewProps {
   profile: PlayerProfile;
   focusedId?: string | null;
   onUpdateProfile: (updater: (p: PlayerProfile) => PlayerProfile) => void;
-  onJumpToMap: (coords: Coordinates3D, layer: MapLayer, label: string) => void;
+  onJumpToMap: JumpToMap;
 }
 
 const EFFECT_FILTERS: { id: string; label: string }[] = [
@@ -35,24 +37,34 @@ export const ArmorEncyclopediaView: React.FC<ArmorEncyclopediaViewProps> = ({
   onUpdateProfile,
   onJumpToMap,
 }) => {
+  const [query, setQuery] = useState('');
   const [effectFilter, setEffectFilter] = useState<string>('all');
   const [sortBy, setSortBy] = useState<'costBenefit' | 'maxDef' | 'ease'>('costBenefit');
   const [selectedSetId, setSelectedSetId] = useState<string>(focusedId || ARMOR_SETS[0].id);
   const [compareIds, setCompareIds] = useState<string[]>([]);
 
+  useEffect(() => {
+    if (focusedId && ARMOR_SETS.some(set => set.id === focusedId)) {
+      setSelectedSetId(focusedId);
+      setEffectFilter('all');
+      setQuery('');
+    }
+  }, [focusedId]);
+
   const filteredSets = useMemo(() => {
     const list = ARMOR_SETS.filter(
-      (s) => effectFilter === 'all' || s.effectCategory === effectFilter
+      s => (effectFilter === 'all' || s.effectCategory === effectFilter) &&
+        normalizeText([s.namePt, s.nameEn, ...s.pieces.flatMap(p => [p.namePt, p.nameEn])].join(' ')).includes(normalizeText(query))
     );
     return [...list].sort((a, b) => {
       if (sortBy === 'maxDef') return b.defenseByLevel[4] * b.pieces.length - a.defenseByLevel[4] * a.pieces.length;
       if (sortBy === 'ease') return b.easeOfAcquisition - a.easeOfAcquisition;
       return b.costBenefitScore - a.costBenefitScore;
     });
-  }, [effectFilter, sortBy]);
+  }, [effectFilter, sortBy, query]);
 
   const activeSet: ArmorSet =
-    ARMOR_SETS.find((s) => s.id === selectedSetId) ?? filteredSets[0] ?? ARMOR_SETS[0];
+    filteredSets.find((s) => s.id === selectedSetId) ?? filteredSets[0] ?? ARMOR_SETS[0];
 
   const upgradePlan = useMemo(
     () => computeArmorUpgradePlan(activeSet, profile.ownedArmorPieces, profile.inventory),
@@ -89,8 +101,8 @@ export const ArmorEncyclopediaView: React.FC<ArmorEncyclopediaViewProps> = ({
     <div className="h-full flex flex-col bg-[#0b1114] overflow-hidden">
       {/* Official TotK Artwork Banner */}
       <TotkModuleBanner
-        title="Enciclopédia de Armaduras & Planejador das Grandes Fadas"
-        subtitle="Acompanhe peças obtidas, compare conjuntos lado a lado e calcule materiais restantes descontando seu inventário."
+        title="Armaduras"
+        subtitle="Encontre as peças, compare conjuntos e confira o custo dos aprimoramentos."
         artSrc={MODULE_HERO_ART.armor}
         artPosition="center 25%"
         icon={<Shield className="w-5 h-5 text-[#2dd4bf]" />}
@@ -115,6 +127,9 @@ export const ArmorEncyclopediaView: React.FC<ArmorEncyclopediaViewProps> = ({
 
       {/* Effect Filter Row */}
       <div className="px-6 py-2.5 border-b border-[#1c2c35] flex items-center gap-1.5 overflow-x-auto shrink-0">
+        <input type="search" aria-label="Buscar armaduras" placeholder="Nome da peça ou conjunto"
+          value={query} onChange={event => setQuery(event.target.value)}
+          className="w-44 shrink-0 rounded border border-[#2c444f] bg-[#101e25] px-2 py-1.5 text-xs" />
         {EFFECT_FILTERS.map((f) => (
           <button
             key={f.id}
@@ -134,7 +149,8 @@ export const ArmorEncyclopediaView: React.FC<ArmorEncyclopediaViewProps> = ({
       {/* Main Split Body */}
       <div className="flex-1 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden">
         {/* Left List */}
-        <div className="w-full lg:w-96 shrink-0 max-h-56 lg:max-h-none border-b lg:border-b-0 lg:border-r border-[#20323c] overflow-y-auto divide-y divide-[#1a2931]">
+        <div className="w-full lg:w-72 shrink-0 max-h-56 lg:max-h-none border-b lg:border-b-0 lg:border-r border-[#20323c] overflow-y-auto divide-y divide-[#1a2931]">
+          {filteredSets.length === 0 && <p className="p-4 text-sm text-[#a1bac3]">Nenhuma armadura para esta busca.</p>}
           {filteredSets.map((set) => {
             const ownedCount = set.pieces.filter((p) => (profile.ownedArmorPieces[p.id] ?? -1) >= 0).length;
             const maxDef = set.defenseByLevel[4] * set.pieces.length;
@@ -189,7 +205,7 @@ export const ArmorEncyclopediaView: React.FC<ArmorEncyclopediaViewProps> = ({
         </div>
 
         {/* Right Detail & Upgrade Planner */}
-        <div className="flex-1 lg:overflow-y-auto p-4 md:p-6 space-y-6">
+        <div hidden={filteredSets.length === 0} className="flex-1 min-w-0 lg:overflow-y-auto p-4 md:p-6 space-y-6">
           {/* Side-by-Side Comparison Banner (when 2 sets selected) */}
           {comparedSets.length === 2 && (
             <section className="p-4 rounded bg-[#101a20] border border-[#3a321d] space-y-3">
@@ -280,6 +296,8 @@ export const ArmorEncyclopediaView: React.FC<ArmorEncyclopediaViewProps> = ({
             <div className="divide-y divide-[#1c2d36] border border-[#20323c] rounded bg-[#0e171c]">
               {activeSet.pieces.map((piece) => {
                 const lvl = profile.ownedArmorPieces[piece.id] ?? -1;
+                const sites = equipmentSites(piece.nameEn, 'armor');
+                const exact = sites[0];
                 return (
                   <div key={piece.id} className="p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3">
                     <div className="space-y-1 min-w-0 flex-1">
@@ -293,9 +311,10 @@ export const ArmorEncyclopediaView: React.FC<ArmorEncyclopediaViewProps> = ({
                           </span>
                         )}
                       </div>
-                      <p className="text-xs text-[#9bb5c0]">{piece.howToGet}</p>
+                      <p className="text-xs text-[#9bb5c0]">{exact ? exact.hintGuided : piece.howToGet}</p>
+                      {sites.length > 1 && <EquipmentLocations sites={sites} onJumpToMap={onJumpToMap} />}
                       <p className="text-[11px] text-[#6c8a96] font-mono-tabular">
-                        {piece.region} · {formatCoords(piece.coords)}
+                        {exact ? `Baú · ${formatPoiCoords(exact)}` : `Referência do guia · ${piece.region} · ${formatCoords(piece.coords)}`}
                       </p>
                     </div>
 
@@ -319,7 +338,7 @@ export const ArmorEncyclopediaView: React.FC<ArmorEncyclopediaViewProps> = ({
                       </select>
                       <button
                         type="button"
-                        onClick={() => onJumpToMap(piece.coords, piece.layer, piece.namePt)}
+                        onClick={() => onJumpToMap(exact?.coords ?? piece.coords, exact?.layer ?? piece.layer, piece.namePt, exact?.id)}
                         className="px-3 py-1.5 rounded bg-[#162a32] text-[#2dd4bf] text-xs font-medium hover:bg-[#1e3944] flex items-center gap-1 whitespace-nowrap"
                       >
                         <MapPin className="w-3.5 h-3.5" />

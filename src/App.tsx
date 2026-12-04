@@ -12,6 +12,7 @@ import {
   Gamepad2,
   Map as MapIcon,
   Menu,
+  Minus,
   Pickaxe,
   Search,
   Settings,
@@ -21,11 +22,12 @@ import {
   Target,
   X,
 } from 'lucide-react';
-import { ALL_MAP_POIS } from './data/worldPois';
+import { MAP_POI_BY_ID } from './data/worldPois';
 import {
   AppModuleId,
   Coordinates3D,
   MapLayer,
+  MapPoi,
   OverlaySettings,
   OverlayViewMode,
   PlayerProfile,
@@ -36,14 +38,15 @@ import {
 import {
   createDefaultProfile,
   loadPersistedState,
+  normalizeSavedState,
   savePersistedState,
 } from './utils/storage';
 import {
   calculateCompletionMetrics,
-  distance2D,
+  guideMapReference,
   UniversalSearchResult,
 } from './utils/totkEngine';
-import { invokeNativeClickThrough } from './utils/tauriBridge';
+import { invokeNativeAutoDock, isTauriDesktopRuntime, listenOverlayEvent, nativeWindowAction } from './utils/tauriBridge';
 import { HyruleMapView } from './components/HyruleMapView';
 import { ArmorEncyclopediaView } from './components/ArmorEncyclopediaView';
 import { WeaponsAndFusionView } from './components/WeaponsAndFusionView';
@@ -80,19 +83,20 @@ const VIEW_MODES: { id: OverlayViewMode; label: string }[] = [
   { id: 'compact', label: 'Compacto' },
   { id: 'map', label: 'Mapa' },
   { id: 'minimap', label: 'Minimapa' },
-  { id: 'second_monitor', label: '2º Monitor' },
+  { id: 'second_monitor', label: 'Painel duplo' },
 ];
 
 export default function App() {
+  const native = isTauriDesktopRuntime();
   const initial = useMemo(() => loadPersistedState(), []);
 
   const [profiles, setProfiles] = useState<PlayerProfile[]>(initial.profiles);
   const [activeProfileId, setActiveProfileId] = useState<string>(initial.activeProfileId);
   const [spoilers, setSpoilers] = useState<SpoilerSettings>(initial.spoilers);
-  const [overlay, setOverlay] = useState<OverlaySettings>(initial.overlay);
+  const [overlay, setOverlay] = useState<OverlaySettings>(() => ({ ...initial.overlay, clickThroughPreview: false }));
 
   const [activeModule, setActiveModule] = useState<AppModuleId>('map');
-  const [focusedPoiId, setFocusedPoiId] = useState<string | null>(null);
+  const [focusedPoint, setFocusedPoint] = useState<MapPoi | null>(null);
   const [focusedEntityId, setFocusedEntityId] = useState<string | null>(null);
   const [quickSearchOpen, setQuickSearchOpen] = useState<boolean>(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
@@ -154,46 +158,35 @@ export default function App() {
     [spoilers.level]
   );
 
-  // Cross-module map jump: finds exact/nearest POI on the requested layer and focuses camera
   const handleJumpToMap = useCallback(
-    (coords: Coordinates3D, layer: MapLayer, _label: string) => {
-      let bestId: string | null = null;
-      let bestDist = Infinity;
-      for (const poi of ALL_MAP_POIS) {
-        if (poi.layer !== layer) continue;
-        const d = distance2D(poi.coords, coords);
-        if (d < bestDist) {
-          bestDist = d;
-          bestId = poi.id;
-        }
-      }
-      if (bestId) {
-        setFocusedPoiId(bestId);
-      }
+    (coords: Coordinates3D, layer: MapLayer, label: string, poiId?: string) => {
+      const point = poiId ? MAP_POI_BY_ID.get(poiId) : undefined;
+      setFocusedPoint({ ...(point ?? guideMapReference(coords, layer, label)) });
       setMobileMenuOpen(false);
-      if (overlay.viewMode === 'compact' || overlay.viewMode === 'minimap') {
-        setOverlay((o) => ({ ...o, viewMode: 'map' }));
-      } else if (overlay.viewMode !== 'second_monitor') {
-        setActiveModule('map');
-      }
-    },
-    [overlay.viewMode]
+      setActiveModule('map');
+      setOverlay(o => (o.viewMode === 'compact' || o.viewMode === 'minimap')
+        ? { ...o, viewMode: 'map' } : o);
+    }, []
   );
 
   const handleNavigate = useCallback(
     (module: AppModuleId, targetId?: string) => {
       if (module === 'map' && targetId) {
-        setFocusedPoiId(targetId);
+        const point = MAP_POI_BY_ID.get(targetId);
+        if (point) setFocusedPoint({ ...point });
       } else if (targetId) {
         setFocusedEntityId(targetId);
       }
       setActiveModule(module);
       setMobileMenuOpen(false);
-      if (overlay.viewMode === 'compact' || overlay.viewMode === 'minimap') {
-        setOverlay((o) => ({ ...o, viewMode: 'expanded' }));
-      }
-    },
-    [overlay.viewMode]
+      setOverlay(o => {
+        if (module === 'map' && (o.viewMode === 'compact' || o.viewMode === 'minimap'))
+          return { ...o, viewMode: 'map' };
+        if (o.viewMode === 'compact' || o.viewMode === 'minimap' || (o.viewMode === 'map' && module !== 'map'))
+          return { ...o, viewMode: 'expanded' };
+        return o;
+      });
+    }, []
   );
 
   const handleQuickSearchSelect = useCallback(
@@ -203,15 +196,34 @@ export default function App() {
     [handleNavigate]
   );
 
-  // Global keyboard shortcuts (Ctrl+K, Alt+M, Alt+T, Escape)
+  useEffect(() => {
+    if (!native) return;
+    const cleanup = [
+      listenOverlayEvent('overlay://click-through-changed', enabled => setOverlay(o => ({ ...o, clickThroughPreview: enabled }))),
+      listenOverlayEvent('overlay://open-quick-search', () => setQuickSearchOpen(true)),
+      listenOverlayEvent('overlay://toggle-map-mode', () => setOverlay(o => ({
+        ...o, viewMode: o.viewMode === 'minimap' ? 'expanded' : 'minimap',
+      }))),
+    ];
+    return () => cleanup.forEach(stop => stop());
+  }, [native]);
+
+  useEffect(() => {
+    if (native) void invokeNativeAutoDock(
+      overlay.detectEmulator !== 'manual' && overlay.viewMode !== 'second_monitor',
+      overlay.detectEmulator
+    );
+  }, [native, overlay.detectEmulator, overlay.viewMode]);
+
+  // Browser shortcuts remain local. Registered Tauri shortcuts have one handler.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      if (!e.repeat && !e.altKey && !e.shiftKey && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setQuickSearchOpen((v) => !v);
         return;
       }
-      if (e.altKey && e.key.toLowerCase() === 'm') {
+      if (!native && !e.repeat && e.altKey && e.key.toLowerCase() === 'm') {
         e.preventDefault();
         setOverlay((o) => ({
           ...o,
@@ -219,11 +231,10 @@ export default function App() {
         }));
         return;
       }
-      if (e.altKey && e.key.toLowerCase() === 't') {
+      if (!native && !e.repeat && e.altKey && e.key.toLowerCase() === 't') {
         e.preventDefault();
         setOverlay((o) => {
           const next = !o.clickThroughPreview;
-          void invokeNativeClickThrough(next);
           return { ...o, clickThroughPreview: next };
         });
         return;
@@ -240,7 +251,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [quickSearchOpen, mobileMenuOpen]);
+  }, [quickSearchOpen, mobileMenuOpen, native]);
 
   // Gamepad API detection (DualSense / Xbox / Switch Pro)
   useEffect(() => {
@@ -282,12 +293,12 @@ export default function App() {
 
   const handleImportBackup = (rawJson: string): boolean => {
     try {
-      const parsed = JSON.parse(rawJson);
-      if (!Array.isArray(parsed.profiles) || parsed.profiles.length === 0) return false;
-      setProfiles(parsed.profiles);
-      setActiveProfileId(parsed.activeProfileId || parsed.profiles[0].id);
-      if (parsed.spoilers) setSpoilers(parsed.spoilers);
-      if (parsed.overlay) setOverlay(parsed.overlay);
+      const restored = normalizeSavedState(JSON.parse(rawJson));
+      if (!restored) return false;
+      setProfiles(restored.profiles);
+      setActiveProfileId(restored.activeProfileId);
+      setSpoilers(restored.spoilers);
+      setOverlay(restored.overlay);
       return true;
     } catch {
       return false;
@@ -303,7 +314,7 @@ export default function App() {
             profile={activeProfile}
             spoilers={spoilers}
             overlay={overlay}
-            focusedPoiId={focusedPoiId}
+            focusedPoint={focusedPoint}
             onUpdateProfile={updateActiveProfile}
             onRevealSpoiler={handleRevealSpoiler}
             onSaveCustomPreset={handleSaveCustomPreset}
@@ -395,14 +406,20 @@ export default function App() {
     }
   };
 
+  const transparentMinimap = native && overlay.viewMode === 'minimap';
+  useEffect(() => {
+    document.documentElement.classList.toggle('native-minimap', transparentMinimap);
+    return () => document.documentElement.classList.remove('native-minimap');
+  }, [transparentMinimap]);
+
   const isSecondaryMobileActive = !MOBILE_PRIMARY_TABS.includes(activeModule);
 
   return (
     <div
-      className={`h-dvh w-screen overflow-hidden flex flex-col bg-[#0b1114] text-[#e6eff2] ${
+      className={`w-full overflow-hidden flex flex-col text-[#e6eff2] ${transparentMinimap ? 'bg-transparent' : 'bg-[#0b1114]'} ${
         overlay.clickThroughPreview ? 'ring-2 ring-inset ring-[#d4af37]' : ''
       }`}
-      style={{ opacity: overlay.viewMode === 'compact' || overlay.viewMode === 'minimap' ? 1 : overlay.opacity }}
+      style={{ opacity: overlay.opacity, zoom: overlay.uiScale, height: `${100 / overlay.uiScale}dvh` }}
     >
       {/* Top Command Header (Clean & Compact on Smartphones, Full Overlay Bar on Desktop) */}
       <header className="h-12 shrink-0 px-3 md:px-4 bg-[#0d161b] border-b border-[#253a43] flex items-center justify-between gap-2 md:gap-3 pt-[env(safe-area-inset-top)] relative">
@@ -410,7 +427,7 @@ export default function App() {
           aria-hidden="true"
           className="absolute inset-x-0 bottom-0 h-[1px] bg-gradient-to-r from-[#d4af37]/40 via-[#2dd4bf]/30 to-transparent pointer-events-none"
         />
-        <div className="flex items-center gap-2.5 min-w-0">
+        <div data-tauri-drag-region={native ? true : undefined} className="flex items-center gap-2.5 min-w-0">
           <PurahPadCrest className="w-6 h-6 shrink-0" />
           <span className="font-display text-sm font-bold tracking-wider text-[#f3efe2] whitespace-nowrap">
             PURAH PAD
@@ -442,18 +459,24 @@ export default function App() {
             className="flex items-center gap-1.5 md:gap-2 px-2.5 md:px-3 py-1 rounded bg-[#132027] border border-[#243842] text-xs text-[#b7ced7] hover:border-[#2dd4bf] hover:text-[#e6eff2] transition-colors whitespace-nowrap shrink-0"
           >
             <Search className="w-3.5 h-3.5 text-[#2dd4bf]" />
-            <span className="hidden sm:inline">Consulta Rápida</span>
+            <span className="hidden sm:inline">Buscar</span>
             <kbd className="font-mono-tabular text-[10px] text-[#7c9aa6] pl-1 hidden md:inline">Ctrl+K</kbd>
           </button>
 
           {/* In-App Install / Offline Pack Button */}
-          <PWAInstallButton compact />
+          {!native && <PWAInstallButton compact />}
+          {native && (
+            <div className="flex items-center gap-1">
+              <button type="button" aria-label="Minimizar janela" className="p-2 rounded hover:bg-[#253a43]" onClick={() => void nativeWindowAction('minimize')}><Minus className="size-4" /></button>
+              <button type="button" aria-label="Fechar aplicativo" className="p-2 rounded hover:bg-[#64303a]" onClick={() => void nativeWindowAction('close')}><X className="size-4" /></button>
+            </div>
+          )}
 
           {/* Desktop/Tablet Overlay View Modes (Hidden on small smartphones) */}
           <div
             role="group"
             aria-label="Modos de visualização do overlay"
-            className="hidden md:flex items-center p-0.5 rounded bg-[#0a1115] border border-[#22353f]"
+            className="hidden lg:flex items-center p-0.5 rounded bg-[#0a1115] border border-[#22353f]"
           >
             {VIEW_MODES.map((m) => {
               const active = overlay.viewMode === m.id;
@@ -475,7 +498,7 @@ export default function App() {
           </div>
 
           {/* Spoiler Level Quick Selector (Desktop) */}
-          <div className="hidden lg:flex items-center gap-1.5 pl-1">
+          <div className="hidden xl:flex items-center gap-1.5 pl-1">
             <SlidersHorizontal className="w-3.5 h-3.5 text-[#7c9aa6]" aria-hidden="true" />
             <select
               aria-label="Nível de proteção contra spoilers"
@@ -524,9 +547,9 @@ export default function App() {
         {overlay.viewMode === 'minimap' && (
           <div
             data-testid="minimap-overlay-view"
-            className="flex-1 h-full relative bg-[#070c0f]/75 flex items-end justify-end p-5"
+            className={`flex-1 h-full relative flex items-end justify-end p-5 ${native ? '' : 'bg-[#070c0f]/75'}`}
           >
-            <div className="absolute top-4 left-4 text-xs text-[#7c9aa6] max-w-sm">
+            <div className={`absolute top-4 left-4 text-xs text-[#7c9aa6] max-w-sm ${native ? 'hidden' : ''}`}>
               <p className="font-display text-sm text-[#e6eff2]">
                 Minimapa Flutuante (Alt+M)
               </p>
@@ -534,12 +557,12 @@ export default function App() {
                 Mantém a área principal livre sobre o emulador enquanto exibe marcadores próximos e a posição de Link no canto inferior direito.
               </p>
             </div>
-            <div className="w-[340px] sm:w-[380px] h-[290px] sm:h-[310px] rounded-md overflow-hidden border-2 border-[#2dd4bf]/60 shadow-2xl bg-[#0b1114]">
+            <div className="w-full max-w-[380px] h-[290px] sm:h-[310px] rounded-md overflow-hidden border-2 border-[#2dd4bf]/60 shadow-2xl bg-[#0b1114]">
               <HyruleMapView
                 profile={activeProfile}
                 spoilers={spoilers}
                 overlay={overlay}
-                focusedPoiId={focusedPoiId}
+                focusedPoint={focusedPoint}
                 minimapMode
                 onUpdateProfile={updateActiveProfile}
                 onRevealSpoiler={handleRevealSpoiler}
@@ -560,7 +583,7 @@ export default function App() {
                 profile={activeProfile}
                 spoilers={spoilers}
                 overlay={overlay}
-                focusedPoiId={focusedPoiId}
+                focusedPoint={focusedPoint}
                 defaultFilterOpen={false}
                 onUpdateProfile={updateActiveProfile}
                 onRevealSpoiler={handleRevealSpoiler}
@@ -606,7 +629,7 @@ export default function App() {
             {/* Desktop Left Navigation Rail (Hidden on Smartphones) */}
             <nav
               aria-label="Navegação principal do Purah Pad"
-              className="hidden md:flex w-52 shrink-0 h-full bg-[#0d161b] border-r border-[#20323c] flex-col justify-between overflow-y-auto py-2"
+              className="hidden md:flex w-40 xl:w-48 shrink-0 h-full bg-[#0d161b] border-r border-[#20323c] flex-col justify-between overflow-y-auto py-2"
             >
               <div className="px-2 space-y-0.5">
                 {NAV_ITEMS.map((item) => {
